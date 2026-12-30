@@ -1,0 +1,72 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Endgame Challenge</title>
+<style>
+body{margin:0;background:#161512;color:#e8e6e1;font:15px system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:1100px;margin:auto;padding:16px;display:flex;flex-wrap:wrap;gap:24px;align-items:flex-start}h1{width:100%;margin:0;font-size:26px}
+#board{display:grid;grid-template:repeat(8,1fr)/repeat(8,1fr);width:min(94vw,80vh,640px);aspect-ratio:1;touch-action:none;border-radius:4px;overflow:hidden;box-shadow:0 12px 40px #000a}
+#board[hidden]{display:none}.sq{position:relative;min-width:0;min-height:0;cursor:pointer;user-select:none}.l{background:#ebecd0}.d{background:#739552}
+.sq img{position:absolute;inset:3%;width:94%;height:94%;pointer-events:none;z-index:2}
+.last{background-image:linear-gradient(#ffeb3b80,#ffeb3b80)}.sel{background-image:linear-gradient(#ffd60099,#ffd60099)}
+.can::after{content:"";position:absolute;inset:36%;border-radius:50%;background:#0004}.can.occ::after{inset:0;background:none;border:5px solid #0004}
+.hint{box-shadow:inset 0 0 0 5px #e4572e}.chk{background-image:radial-gradient(#f22 25%,transparent 75%)}
+#side{flex:1;min-width:280px;background:#262421;border-radius:8px;padding:8px 18px}
+button{font:600 15px inherit;padding:10px 14px;margin:4px 4px 4px 0;border:0;border-radius:6px;background:#81b64c;color:#fff;cursor:pointer;box-shadow:0 3px #457524}button:disabled{background:#454340;box-shadow:none;cursor:default}
+input,select{font:inherit;padding:10px;margin:4px 4px 4px 0;border-radius:6px;border:1px solid #555;background:#1d1c1a;color:inherit}
+table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #3c3a36;padding:6px 4px;text-align:left}
+.bars{display:flex;gap:8px;height:90px;align-items:flex-end}.bars div{flex:1;text-align:center;font-size:12px}.bars i{display:block;background:#81b64c;border-radius:3px 3px 0 0}
+</style><main><h1>Endgame Challenge</h1><div id="board" hidden></div><div id="side"></div></main>
+<script src="config.js"></script><script>
+const $=i=>document.getElementById(i);
+for(const c of "wb")for(const p of "PNBRQK")new Image().src=`pieces/${c}${p}.svg`;
+let uid=localStorage.uid,g,sel,hint,busy,tip="";
+const esc=s=>String(s).replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
+async function api(p,body,post){const r=await fetch(API+"/api/"+p,body||post?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body||{})}:{});const d=await r.json();if(!r.ok){alert(d.detail?.[0]?.msg||d.detail);throw d}return d}
+function reg(){$("board").hidden=true;$("side").innerHTML=`<p>Enter your details to begin.</p><input id=nm placeholder="Full name"><input id=ag type=number placeholder="Age"><button onclick="join()">Start playing</button><div id=lb>Loading player ratings…</div>`;ranks()}
+async function ranks(){const r=await api("leaderboard").catch(()=>null),el=$("lb");if(!el)return;el.innerHTML=!r?"Ratings could not be loaded. Refresh to try again.":`<h3>Player ratings</h3>${r.length?`<table><tr><th>#<th>Player<th>Rating<th>Accuracy<th>W/L/D<th>Top level${r.map((p,i)=>`<tr><td>${i+1}<td>${esc(p.name)}<td><b>${p.rating}</b><td>${p.accuracy}%<td>${p.wins}/${p.losses}/${p.draws}<td>${p.top||"-"}`).join("")}</table>`:"No rated players yet. Make a move to get a rating."}`}
+async function join(){uid=(await api("register",{name:$("nm").value,age:+$("ag").value})).id;localStorage.uid=uid;home()}
+async function home(){g=null;$("board").hidden=true;const d=await api("dashboard/"+uid).catch(()=>null);if(!d)return reg();
+const done=d.games.filter(x=>x.result),n=r=>done.filter(x=>x.result==r).length,sc=done.map(x=>x.score),won=new Set(done.filter(x=>x.result=="win").map(x=>x.level));
+$("side").innerHTML=`<h2>${esc(d.user.name)}, ${d.user.age}</h2>${won.has(5)?"<h2>🏆 All five levels mastered</h2>":""}<p>Current level ${d.unlocked}. Completed ${won.size}/5.<br>Games ${done.length}: ${n("win")} won, ${n("loss")} lost, ${n("draw")} drawn.<br>Average ${sc.length?Math.round(sc.reduce((a,b)=>a+b)/sc.length):0}, best ${Math.max(0,...sc)}.</p>
+<div class=bars>${[1,2,3,4,5].map(l=>{const b=Math.max(0,...done.filter(x=>x.level==l).map(x=>x.score));return `<div><i style="height:${b*.65+2}px"></i>L${l}: ${b}</div>`}).join("")}</div><p>Play as <select id=col><option>white<option>black<option value=random>random</select></p>
+${Object.entries(d.levels).map(([l,t])=>`<button ${l>d.unlocked?"disabled":""} onclick="play(${l})">Level ${l}: ${t}</button>`).join("")}
+<h3>Recent games</h3><table>${d.games.slice(0,8).map(x=>`<tr onclick="open_('${x.id}')"><td>Level ${x.level}<td>${x.colour}<td>${x.result||"resume"}<td>${x.score??""}`).join("")}</table><div id=lb></div>`;ranks()}
+async function play(l){let c=$("col")?.value||g.colour;if(c=="random")c=Math.random()<.5?"white":"black";set(await api("games",{user_id:uid,level:+l,colour:c}))}
+async function open_(id){set(await api("games/"+id))}
+function set(x){g=x;g.t0=Date.now()-x.elapsed*1000;sel=hint=null;tip="";draw();panel()}
+const grid=()=>g.fen.split(" ")[0].split("/").map(r=>[...r.replace(/\d/g,n=>".".repeat(n))]);
+const at=s=>$("board").querySelector(`[data-s=${s}]`);
+function draw(){const bd=$("board");bd.hidden=false;
+if(!bd.children.length)for(let i=0;i<64;i++)bd.append(document.createElement("div"));
+const rows=grid(),flip=g.colour=="black",turn=g.fen.split(" ")[1],last=g.moves.at(-1)?.uci||"";
+[...bd.children].forEach((e,i)=>{const j=flip?63-i:i,r=j>>3,f=j%8,s="abcdefgh"[f]+(8-r),p=rows[r][f],c=p==p.toUpperCase()?"w":"b",src=p=="."?"":`pieces/${c}${p.toUpperCase()}.svg`;
+e.dataset.s=s;if(e.dataset.p!==src){e.dataset.p=src;e.innerHTML=src?`<img src="${src}" alt="${c+p}">`:""}
+e.className=`sq ${(r+f)%2?"d":"l"}`;const t=(n,v)=>v&&e.classList.add(n);
+t("occ",src);t("last",last.slice(0,4).includes(s));t("sel",s==sel);t("can",sel&&g.legal.some(m=>m.startsWith(sel+s)));t("hint",hint?.includes(s));t("chk",g.check&&p.toLowerCase()=="k"&&c==turn)})}
+function slide(u){const a=at(u.slice(0,2)).getBoundingClientRect(),b=at(u.slice(2,4)),r=b.getBoundingClientRect();
+b.querySelector("img")?.animate([{transform:`translate(${a.x-r.x}px,${a.y-r.y}px)`},{transform:"none"}],{duration:140,easing:"ease-out"})}
+function localMove(u){const rows=grid(),xy=s=>[8-s[1],s.charCodeAt(0)-97],[r,f]=xy(u),[R,F]=xy(u.slice(2));let p=rows[r][f];
+if(p.toLowerCase()=="p"&&f!=F&&rows[R][F]==".")rows[r][F]=".";
+if(u[4])p=p=="P"?u[4].toUpperCase():u[4];rows[R][F]=p;rows[r][f]=".";
+g.fen=rows.map(x=>x.join("").replace(/\.+/g,m=>m.length)).join("/")+(g.colour=="white"?" b":" w")}
+async function tryMove(to,dragged){const m=g.legal.filter(x=>x.startsWith(sel+to));if(!m.length||busy)return false;
+let u=m[0];if(m.length>1){const p=prompt("Promote to q, r, b or n","q");u=sel+to+(p&&"qrbn".includes(p)?p:"q")}
+busy=true;const old=g,id=g.id;g={...g,moves:[...g.moves,{uci:u,san:"…"}],legal:[],check:false};sel=hint=null;
+localMove(u);draw();if(!dragged)slide(u);if($("status"))$("status").textContent="Computer is thinking…";
+try{const x=await api(`games/${id}/move`,{uci:u});if(g?.id==id){set(x);const last=x.moves.at(-1);if(!last.label)slide(last.uci)}}
+catch(err){if(g?.id==id){set(old);$("status").textContent="Move not sent. Try again."}}finally{busy=false}return true}
+let drag;
+$("board").onpointerdown=e=>{const s=e.target.dataset.s;if(!s||busy)return;e.preventDefault();
+if(sel&&g.legal.some(m=>m.startsWith(sel+s)))return tryMove(s);
+sel=g.legal.some(m=>m.startsWith(s))?s:null;draw();if(sel)drag={img:at(s).querySelector("img"),x:e.clientX,y:e.clientY}};
+document.onpointermove=e=>{if(drag){drag.img.style.transform=`translate(${e.clientX-drag.x}px,${e.clientY-drag.y}px)`;drag.img.style.zIndex=9}};
+document.onpointerup=document.onpointercancel=e=>{if(!drag)return;drag.img.style="";drag=null;const s=document.elementFromPoint(e.clientX,e.clientY)?.dataset.s;if(s&&s!=sel)tryMove(s,true)};
+async function getHint(){const h=await api(`games/${g.id}/hint`,null,true);hint=[h.uci.slice(0,2),h.uci.slice(2,4)];tip=h.text;draw();panel()}
+async function resign(){if(confirm("Resign this game?"))set(await api(`games/${g.id}/resign`,null,true))}
+function panel(){const mine=g.moves.filter(m=>m.label),n=l=>mine.filter(m=>m.label==l).length,end=g.result,worst=[...mine].sort((a,b)=>b.loss-a.loss)[0],top=[...mine].sort((a,b)=>a.loss-b.loss)[0];
+const secs=g.elapsed;
+$("side").innerHTML=`<h2>Level ${g.level}, ${g.colour}</h2><p><span id=status>${end?{win:"🏆 You won",loss:"You lost",draw:"Draw: win to advance"}[end]:(g.check?"Check! ":"")+"Your turn"}</span>. <span id=clock>${secs}</span>s</p>
+${end?`<p>${esc(g.user.name)}, ${g.user.age}. Score ${g.score}/100. Moves ${mine.length}.<br>Good ${n("good")}, inaccurate ${n("inaccurate")}, mistakes ${n("mistake")}, blunders ${n("blunder")}.<br>Best move: ${top?.san||"none"}. Most critical: ${worst?.loss>=100?worst.san:"none"}.</p>`:`<button onclick="getHint()">Hint</button><button onclick="resign()">Resign</button>`}
+<button onclick="play(${g.level})">Restart</button>${end=="win"&&g.level<5?`<button onclick="play(${g.level+1})">Next level</button>`:""}<button onclick="home()">Dashboard</button><p>${tip}</p>
+<table>${g.moves.map(m=>`<tr><td>${m.san}<td>${m.label?`${m.text} (eval ${m.eval}, best ${m.best})`:"Stockfish reply"}`).reverse().join("")}</table>`}
+setInterval(()=>{if(g&&!g.result&&$("clock"))$("clock").textContent=Math.floor((Date.now()-g.t0)/1000)},1000);
+uid?home():reg();
+</script>
